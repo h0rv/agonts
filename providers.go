@@ -171,3 +171,79 @@ func resolveAnthropicMaxTokens() int {
 
 	return value
 }
+
+func (a *Agent[TDeps, TOutput]) resolveProvider() (LLMProvider, string, error) {
+	model := strings.TrimSpace(a.Model)
+	if model == "" {
+		return nil, "", fmt.Errorf("model name is empty")
+	}
+
+	prefix, modelName := a.parseModelString(model)
+	provider, err := a.resolveProviderFromPrefix(prefix, modelName)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return provider, modelName, nil
+}
+
+func (a *Agent[TDeps, TOutput]) parseModelString(model string) (string, string) {
+	prefixRaw, base := splitModelPrefix(model)
+	prefix := strings.ToLower(strings.TrimSpace(prefixRaw))
+	modelName := strings.TrimSpace(base)
+	return prefix, modelName
+}
+
+func (a *Agent[TDeps, TOutput]) resolveProviderFromPrefix(prefix, modelName string) (LLMProvider, error) {
+	if prefix == "" {
+		return a.validateProviderWithoutPrefix()
+	}
+
+	if modelName == "" {
+		return nil, fmt.Errorf("model %q is missing an identifier after prefix %q", a.Model, prefix)
+	}
+
+	if a.Provider == nil {
+		return defaultProviderForPrefix(prefix)
+	}
+
+	return a.validateProviderWithPrefix(prefix)
+}
+
+func (a *Agent[TDeps, TOutput]) validateProviderWithoutPrefix() (LLMProvider, error) {
+	if a.Provider == nil {
+		return nil, fmt.Errorf("no provider configured; prefix the model with anthropic:, openai:, google: or supply WithProvider")
+	}
+	return a.Provider, nil
+}
+
+func (a *Agent[TDeps, TOutput]) validateProviderWithPrefix(prefix string) (LLMProvider, error) {
+	expected := providerPrefix(a.Provider.Provider())
+	if expected != "" && prefix != expected {
+		return nil, fmt.Errorf("model prefix %q does not match configured provider (%s)", prefix, expected)
+	}
+	return a.Provider, nil
+}
+
+func splitModelPrefix(model string) (string, string) {
+	idx := strings.Index(model, ":")
+	if idx <= 0 {
+		return "", model
+	}
+	prefix := model[:idx]
+	base := model[idx+1:]
+	return prefix, base
+}
+
+func providerPrefix(provider instructor.Provider) string {
+	switch provider {
+	case instructor.ProviderAnthropic:
+		return "anthropic"
+	case instructor.ProviderOpenAI:
+		return "openai"
+	case instructor.ProviderGoogle:
+		return "google"
+	default:
+		return ""
+	}
+}

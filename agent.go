@@ -17,12 +17,13 @@ type Agent[TDeps, TOuput any] struct {
 	Provider     LLMProvider
 
 	// Options
-	Name               string
-	SystemPrompt       func(TDeps) string
-	Retries            int
-	Tools              []Tool[TDeps]
-	MaxIterations      int
-	UnionDiscriminator string
+	Name                  string
+	SystemPrompt          func(TDeps) string
+	Retries               int
+	Tools                 []Tool[TDeps]
+	MaxIterations         int
+	UnionDiscriminator    string
+	ParallelToolExecution bool
 }
 
 type Option[TDeps, TOutput any] func(*Agent[TDeps, TOutput])
@@ -33,9 +34,10 @@ func New[TDeps, TOutput any](
 ) *Agent[TDeps, TOutput] {
 
 	const (
-		defaultName               = "Agent"
-		defaultRetries            = 2
-		defaultUnionDiscriminator = "type"
+		defaultName                  = "Agent"
+		defaultRetries               = 2
+		defaultUnionDiscriminator    = "type"
+		defaultParallelToolExecution = true
 	)
 	var (
 		defaultLogger        *slog.Logger       = slog.Default()
@@ -45,15 +47,16 @@ func New[TDeps, TOutput any](
 	)
 
 	agent := &Agent[TDeps, TOutput]{
-		logger:             defaultLogger,
-		Model:              model,
-		Name:               defaultName,
-		SystemPrompt:       defaultSystemPrompt,
-		Retries:            defaultRetries,
-		Tools:              defaultTools,
-		MaxIterations:      defaultMaxIterations,
-		Conversation:       instructor_core.NewConversation(),
-		UnionDiscriminator: defaultUnionDiscriminator,
+		logger:                defaultLogger,
+		Model:                 model,
+		Name:                  defaultName,
+		SystemPrompt:          defaultSystemPrompt,
+		Retries:               defaultRetries,
+		Tools:                 defaultTools,
+		MaxIterations:         defaultMaxIterations,
+		Conversation:          instructor_core.NewConversation(),
+		UnionDiscriminator:    defaultUnionDiscriminator,
+		ParallelToolExecution: defaultParallelToolExecution,
 	}
 
 	for _, opt := range opts {
@@ -115,5 +118,17 @@ func WithUnionDiscriminator[TDeps, TOutput any](discriminator string) Option[TDe
 		if discriminator != "" {
 			a.UnionDiscriminator = discriminator
 		}
+	}
+}
+
+func WithParallelToolExecution[TDeps, TOutput any]() Option[TDeps, TOutput] {
+	return func(a *Agent[TDeps, TOutput]) {
+		a.ParallelToolExecution = true
+	}
+}
+
+func WithSequentialToolExecution[TDeps, TOutput any]() Option[TDeps, TOutput] {
+	return func(a *Agent[TDeps, TOutput]) {
+		a.ParallelToolExecution = false
 	}
 }
