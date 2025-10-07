@@ -55,11 +55,11 @@ Work through the tools step by step, then return your final result.
 
 	// Create the agent with tools and system prompt
 	agent := agonts.New(
-		"claude-sonnet-4-5",
+		// "anthropic:claude-sonnet-4-5",
+		"openai:gpt-5",
 		agonts.WithName[AgentDeps, string]("CodingAgent"),
 		agonts.WithSystemPrompt[AgentDeps, string](systemPrompt),
 		agonts.WithTools[AgentDeps, string](searchTool, lookupTool),
-		agonts.WithDebug[AgentDeps, string](),
 	)
 
 	// Run the agent with a goal

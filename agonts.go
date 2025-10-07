@@ -1,24 +1,28 @@
 package agonts
 
 import (
+	"log/slog"
+
 	instructor_core "github.com/567-labs/instructor-go/pkg/instructor/core"
 )
 
 type Agent[TDeps, TOuput any] struct {
-	Deps TDeps
+	logger *slog.Logger
+	Deps   TDeps
 
 	Model string
 
 	// State
 	Conversation *instructor_core.Conversation
+	Provider     LLMProvider
 
 	// Options
-	Name          string
-	SystemPrompt  func(TDeps) string
-	Retries       int
-	Tools         []Tool[TDeps]
-	MaxIterations int
-	Debug         bool
+	Name               string
+	SystemPrompt       func(TDeps) string
+	Retries            int
+	Tools              []Tool[TDeps]
+	MaxIterations      int
+	UnionDiscriminator string
 }
 
 type Option[TDeps, TOutput any] func(*Agent[TDeps, TOutput])
@@ -29,24 +33,27 @@ func New[TDeps, TOutput any](
 ) *Agent[TDeps, TOutput] {
 
 	const (
-		defaultName    = "Agent"
-		defaultRetries = 2
+		defaultName               = "Agent"
+		defaultRetries            = 2
+		defaultUnionDiscriminator = "type"
 	)
 	var (
+		defaultLogger        *slog.Logger       = slog.Default()
 		defaultTools         []Tool[TDeps]      = nil
 		defaultSystemPrompt  func(TDeps) string = nil
 		defaultMaxIterations                    = 10
-		defaultDebug                            = false
 	)
+
 	agent := &Agent[TDeps, TOutput]{
-		Model:         model,
-		Name:          defaultName,
-		SystemPrompt:  defaultSystemPrompt,
-		Retries:       defaultRetries,
-		Tools:         defaultTools,
-		MaxIterations: defaultMaxIterations,
-		Conversation:  instructor_core.NewConversation(),
-		Debug:         defaultDebug,
+		logger:             defaultLogger,
+		Model:              model,
+		Name:               defaultName,
+		SystemPrompt:       defaultSystemPrompt,
+		Retries:            defaultRetries,
+		Tools:              defaultTools,
+		MaxIterations:      defaultMaxIterations,
+		Conversation:       instructor_core.NewConversation(),
+		UnionDiscriminator: defaultUnionDiscriminator,
 	}
 
 	for _, opt := range opts {
@@ -54,6 +61,12 @@ func New[TDeps, TOutput any](
 	}
 
 	return agent
+}
+
+func WithLogger[TDeps, TOutput any](logger *slog.Logger) Option[TDeps, TOutput] {
+	return func(agent *Agent[TDeps, TOutput]) {
+		agent.logger = logger
+	}
 }
 
 func WithName[TDeps, TOutput any](name string) Option[TDeps, TOutput] {
@@ -88,8 +101,19 @@ func WithMaxIterations[TDeps, TOutput any](maxIterations int) Option[TDeps, TOut
 	}
 }
 
-func WithDebug[TDeps, TOutput any]() Option[TDeps, TOutput] {
+func WithProvider[TDeps, TOutput any](provider LLMProvider) Option[TDeps, TOutput] {
 	return func(a *Agent[TDeps, TOutput]) {
-		a.Debug = true
+		a.Provider = provider
+		if a.Conversation != nil && provider != nil {
+			a.Conversation.SetProvider(provider.Provider())
+		}
+	}
+}
+
+func WithUnionDiscriminator[TDeps, TOutput any](discriminator string) Option[TDeps, TOutput] {
+	return func(a *Agent[TDeps, TOutput]) {
+		if discriminator != "" {
+			a.UnionDiscriminator = discriminator
+		}
 	}
 }
