@@ -14,7 +14,7 @@ type ResultWrapper[TOutput any] struct {
 	Result TOutput `json:"result"`
 }
 
-func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, deps TDeps, prompt string) (*TOutput, error) {
+func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, deps *TDeps, prompt string) (*TOutput, error) {
 	if err := a.initialize(deps); err != nil {
 		return nil, err
 	}
@@ -29,13 +29,13 @@ func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, deps TDeps, prompt stri
 	return a.runIterationLoop(ctx, deps, model)
 }
 
-func (a *Agent[TDeps, TOutput]) initialize(deps TDeps) error {
+func (a *Agent[TDeps, TOutput]) initialize(deps *TDeps) error {
 	if a.Conversation == nil {
 		a.Conversation = instructor_core.NewConversation()
 	}
 
 	if a.SystemPrompt != nil && a.Conversation.Length() == 0 {
-		a.Conversation.AddSystemMessage(a.SystemPrompt(deps))
+		a.Conversation.AddSystemMessage(a.SystemPrompt(*deps))
 	}
 
 	return nil
@@ -56,7 +56,7 @@ func (a *Agent[TDeps, TOutput]) setupProvider() (string, error) {
 	return model, nil
 }
 
-func (a *Agent[TDeps, TOutput]) runIterationLoop(ctx context.Context, deps TDeps, model string) (*TOutput, error) {
+func (a *Agent[TDeps, TOutput]) runIterationLoop(ctx context.Context, deps *TDeps, model string) (*TOutput, error) {
 	for iteration := 0; iteration < a.MaxIterations; iteration++ {
 		result, err := a.handleIteration(ctx, deps, model, iteration)
 		if err != nil {
@@ -73,7 +73,7 @@ func (a *Agent[TDeps, TOutput]) runIterationLoop(ctx context.Context, deps TDeps
 
 func (a *Agent[TDeps, TOutput]) handleIteration(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	model string,
 	iteration int,
 ) (*TOutput, error) {
@@ -170,7 +170,7 @@ func (a *Agent[TDeps, TOutput]) hasToolAction(actions []any) bool {
 
 func (a *Agent[TDeps, TOutput]) processActions(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	actions []any,
 	toolUseIDs []string,
 ) (*TOutput, error) {
@@ -187,7 +187,7 @@ func (a *Agent[TDeps, TOutput]) processActions(
 
 func (a *Agent[TDeps, TOutput]) processSingleAction(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	action any,
 ) (*TOutput, error) {
 	toolUseID := ""
@@ -209,7 +209,7 @@ func (a *Agent[TDeps, TOutput]) processSingleAction(
 
 func (a *Agent[TDeps, TOutput]) processMultipleActionsParallel(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	actions []any,
 	toolUseIDs []string,
 ) (*TOutput, error) {
@@ -259,7 +259,7 @@ func (a *Agent[TDeps, TOutput]) processMultipleActionsParallel(
 
 func (a *Agent[TDeps, TOutput]) processMultipleActionsSequential(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	actions []any,
 	toolUseIDs []string,
 ) (*TOutput, error) {
@@ -307,7 +307,7 @@ func (a *Agent[TDeps, TOutput]) extractFinalResult(result any) (*TOutput, error)
 
 func (a *Agent[TDeps, TOutput]) handleAction(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	action any,
 	toolUseID string,
 ) (any, bool, error) {
@@ -330,7 +330,7 @@ func (a *Agent[TDeps, TOutput]) handleFinalResult(wrapper ResultWrapper[TOutput]
 
 func (a *Agent[TDeps, TOutput]) executeTool(
 	ctx context.Context,
-	deps TDeps,
+	deps *TDeps,
 	tool Tool[TDeps],
 	toolUseID string,
 ) (any, bool, error) {
