@@ -21,7 +21,6 @@ type Agent[TDeps, TOutput any] struct {
 	// Options
 	Name                  string
 	SystemPrompt          func(TDeps) string
-	Retries               int
 	Tools                 []Tool[TDeps]
 	MaxIterations         int
 	UnionDiscriminator    string
@@ -37,7 +36,6 @@ func New[TDeps, TOutput any](
 
 	const (
 		defaultName                  = "Agent"
-		defaultRetries               = 2
 		defaultUnionDiscriminator    = "type"
 		defaultParallelToolExecution = true
 	)
@@ -53,7 +51,6 @@ func New[TDeps, TOutput any](
 		Model:                 model,
 		Name:                  defaultName,
 		SystemPrompt:          defaultSystemPrompt,
-		Retries:               defaultRetries,
 		Tools:                 defaultTools,
 		MaxIterations:         defaultMaxIterations,
 		Conversation:          instructor_core.NewConversation(),

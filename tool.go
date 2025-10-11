@@ -18,10 +18,10 @@ type ToolResult struct {
 }
 
 // ExecuteTools runs multiple tools sequentially
-func ExecuteTools[TDeps any](ctx context.Context, deps *TDeps, tools *[]Tool[TDeps]) ([]string, error) {
-	results := make([]string, len(*tools))
+func ExecuteTools[TDeps any](ctx context.Context, deps *TDeps, tools []Tool[TDeps]) ([]string, error) {
+	results := make([]string, len(tools))
 
-	for i, tool := range *tools {
+	for i, tool := range tools {
 		result, err := tool.Run(ctx, deps)
 		if err != nil {
 			return nil, fmt.Errorf("tool %d failed: %w", i, err)
@@ -33,23 +33,23 @@ func ExecuteTools[TDeps any](ctx context.Context, deps *TDeps, tools *[]Tool[TDe
 }
 
 // ExecuteToolsParallel runs multiple tools in parallel
-func ExecuteToolsParallel[TDeps any](ctx context.Context, deps *TDeps, tools *[]Tool[TDeps]) ([]string, error) {
-	if len(*tools) == 0 {
+func ExecuteToolsParallel[TDeps any](ctx context.Context, deps *TDeps, tools []Tool[TDeps]) ([]string, error) {
+	if len(tools) == 0 {
 		return []string{}, nil
 	}
 
-	if len(*tools) == 1 {
-		result, err := (*tools)[0].Run(ctx, deps)
+	if len(tools) == 1 {
+		result, err := tools[0].Run(ctx, deps)
 		if err != nil {
 			return nil, err
 		}
 		return []string{result}, nil
 	}
 
-	results := make(chan ToolResult, len(*tools))
+	results := make(chan ToolResult, len(tools))
 	var wg sync.WaitGroup
 
-	for i, tool := range *tools {
+	for i, tool := range tools {
 		wg.Add(1)
 		go func(idx int, t Tool[TDeps]) {
 			defer wg.Done()
@@ -65,7 +65,7 @@ func ExecuteToolsParallel[TDeps any](ctx context.Context, deps *TDeps, tools *[]
 	wg.Wait()
 	close(results)
 
-	return collectToolResults(results, len(*tools))
+	return collectToolResults(results, len(tools))
 }
 
 func collectToolResults(results chan ToolResult, count int) ([]string, error) {
@@ -99,15 +99,15 @@ func ExecuteToolWithTimeout[TDeps any](ctx context.Context, deps *TDeps, tool To
 }
 
 // ExecuteToolsParallelWithErrors runs multiple tools in parallel and collects all errors
-func ExecuteToolsParallelWithErrors[TDeps any](ctx context.Context, deps *TDeps, tools *[]Tool[TDeps]) ([]string, []error) {
-	if len(*tools) == 0 {
+func ExecuteToolsParallelWithErrors[TDeps any](ctx context.Context, deps *TDeps, tools []Tool[TDeps]) ([]string, []error) {
+	if len(tools) == 0 {
 		return []string{}, []error{}
 	}
 
-	results := make(chan ToolResult, len(*tools))
+	results := make(chan ToolResult, len(tools))
 	var wg sync.WaitGroup
 
-	for i, tool := range *tools {
+	for i, tool := range tools {
 		wg.Add(1)
 		go func(idx int, t Tool[TDeps]) {
 			defer wg.Done()
@@ -123,7 +123,7 @@ func ExecuteToolsParallelWithErrors[TDeps any](ctx context.Context, deps *TDeps,
 	wg.Wait()
 	close(results)
 
-	return collectToolResultsWithErrors(results, len(*tools))
+	return collectToolResultsWithErrors(results, len(tools))
 }
 
 func collectToolResultsWithErrors(results chan ToolResult, count int) ([]string, []error) {
