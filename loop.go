@@ -2,6 +2,7 @@ package agonts
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 
@@ -12,6 +13,23 @@ import (
 type ResultWrapper[TOutput any] struct {
 	Type   string  `json:"type" jsonschema:"const=result"`
 	Result TOutput `json:"result"`
+}
+
+type toolResultEntry struct {
+	toolUseID string
+	content   string
+	isError   bool
+}
+
+type actionOutcome[TOutput any] struct {
+	finalResult *TOutput
+	toolResult  *toolResultEntry
+}
+
+type actionProcessingResult[TOutput any] struct {
+	index   int
+	outcome *actionOutcome[TOutput]
+	err     error
 }
 
 func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, deps *TDeps, prompt string) (*TOutput, error) {
@@ -94,7 +112,16 @@ func (a *Agent[TDeps, TOutput]) handleIteration(
 	}
 
 	toolUseIDs := a.extractToolUseIDs(actions, resp)
-	return a.processActions(ctx, deps, actions, toolUseIDs)
+	finalResult, toolResults, err := a.processActions(ctx, deps, actions, toolUseIDs)
+	if len(toolResults) > 0 {
+		a.addToolResults(toolResults)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return finalResult, nil
 }
 
 func (a *Agent[TDeps, TOutput]) buildUnionVariants() []any {
@@ -173,7 +200,7 @@ func (a *Agent[TDeps, TOutput]) processActions(
 	deps *TDeps,
 	actions []any,
 	toolUseIDs []string,
-) (*TOutput, error) {
+) (*TOutput, []toolResultEntry, error) {
 	if len(actions) == 1 {
 		return a.processSingleAction(ctx, deps, actions[0])
 	}
@@ -189,22 +216,26 @@ func (a *Agent[TDeps, TOutput]) processSingleAction(
 	ctx context.Context,
 	deps *TDeps,
 	action any,
-) (*TOutput, error) {
+) (*TOutput, []toolResultEntry, error) {
 	toolUseID := ""
 	if _, isTool := action.(Tool[TDeps]); isTool {
 		toolUseID = a.Conversation.GetLastToolUseID()
 	}
 
-	result, isFinal, err := a.handleAction(ctx, deps, action, toolUseID)
+	outcome, err := a.handleAction(ctx, deps, action, toolUseID)
+	var toolResults []toolResultEntry
 	if err != nil {
-		return nil, fmt.Errorf("action error: %w", err)
+		if outcome != nil && outcome.toolResult != nil {
+			toolResults = append(toolResults, *outcome.toolResult)
+		}
+		return nil, toolResults, fmt.Errorf("action error: %w", err)
 	}
 
-	if isFinal {
-		return a.extractFinalResult(result)
+	if outcome.toolResult != nil {
+		toolResults = append(toolResults, *outcome.toolResult)
 	}
 
-	return nil, nil
+	return outcome.finalResult, toolResults, nil
 }
 
 func (a *Agent[TDeps, TOutput]) processMultipleActionsParallel(
@@ -212,15 +243,8 @@ func (a *Agent[TDeps, TOutput]) processMultipleActionsParallel(
 	deps *TDeps,
 	actions []any,
 	toolUseIDs []string,
-) (*TOutput, error) {
-	type actionResult struct {
-		index   int
-		result  any
-		isFinal bool
-		err     error
-	}
-
-	results := make(chan actionResult, len(actions))
+) (*TOutput, []toolResultEntry, error) {
+	results := make(chan actionProcessingResult[TOutput], len(actions))
 	var wg sync.WaitGroup
 	toolIndex := 0
 
@@ -230,11 +254,10 @@ func (a *Agent[TDeps, TOutput]) processMultipleActionsParallel(
 		wg.Add(1)
 		go func(idx int, act any, tID string) {
 			defer wg.Done()
-			result, isFinal, err := a.handleAction(ctx, deps, act, tID)
-			results <- actionResult{
+			outcome, err := a.handleAction(ctx, deps, act, tID)
+			results <- actionProcessingResult[TOutput]{
 				index:   idx,
-				result:  result,
-				isFinal: isFinal,
+				outcome: outcome,
 				err:     err,
 			}
 		}(i, action, toolUseID)
@@ -243,18 +266,32 @@ func (a *Agent[TDeps, TOutput]) processMultipleActionsParallel(
 	wg.Wait()
 	close(results)
 
-	// Check for final result or errors
+	var (
+		firstErr    error
+		toolResults []toolResultEntry
+		finalResult *TOutput
+	)
+
 	for res := range results {
-		if res.err != nil {
-			return nil, fmt.Errorf("action error: %w", res.err)
+		if res.outcome != nil {
+			if res.outcome.toolResult != nil {
+				toolResults = append(toolResults, *res.outcome.toolResult)
+			}
+			if res.err == nil && res.outcome.finalResult != nil {
+				finalResult = res.outcome.finalResult
+			}
 		}
 
-		if res.isFinal {
-			return a.extractFinalResult(res.result)
+		if res.err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("action error: %w", res.err)
 		}
 	}
 
-	return nil, nil
+	if firstErr != nil {
+		return nil, toolResults, firstErr
+	}
+
+	return finalResult, toolResults, nil
 }
 
 func (a *Agent[TDeps, TOutput]) processMultipleActionsSequential(
@@ -262,22 +299,35 @@ func (a *Agent[TDeps, TOutput]) processMultipleActionsSequential(
 	deps *TDeps,
 	actions []any,
 	toolUseIDs []string,
-) (*TOutput, error) {
+) (*TOutput, []toolResultEntry, error) {
 	toolIndex := 0
+	var (
+		finalResult *TOutput
+		toolResults []toolResultEntry
+		firstErr    error
+	)
 
 	for _, action := range actions {
 		toolUseID := a.getToolUseID(action, toolUseIDs, &toolIndex)
-		result, isFinal, err := a.handleAction(ctx, deps, action, toolUseID)
-		if err != nil {
-			return nil, fmt.Errorf("action error: %w", err)
+		outcome, err := a.handleAction(ctx, deps, action, toolUseID)
+		if outcome != nil && outcome.toolResult != nil {
+			toolResults = append(toolResults, *outcome.toolResult)
 		}
 
-		if isFinal {
-			return a.extractFinalResult(result)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("action error: %w", err)
+		}
+
+		if err == nil && outcome != nil && outcome.finalResult != nil {
+			finalResult = outcome.finalResult
 		}
 	}
 
-	return nil, nil
+	if firstErr != nil {
+		return nil, toolResults, firstErr
+	}
+
+	return finalResult, toolResults, nil
 }
 
 func (a *Agent[TDeps, TOutput]) getToolUseID(action any, toolUseIDs []string, toolIndex *int) string {
@@ -297,20 +347,12 @@ func (a *Agent[TDeps, TOutput]) getToolUseID(action any, toolUseIDs []string, to
 	return toolUseID
 }
 
-func (a *Agent[TDeps, TOutput]) extractFinalResult(result any) (*TOutput, error) {
-	output, ok := result.(TOutput)
-	if !ok {
-		return nil, fmt.Errorf("final result type mismatch")
-	}
-	return &output, nil
-}
-
 func (a *Agent[TDeps, TOutput]) handleAction(
 	ctx context.Context,
 	deps *TDeps,
 	action any,
 	toolUseID string,
-) (any, bool, error) {
+) (*actionOutcome[TOutput], error) {
 	switch v := action.(type) {
 	case ResultWrapper[TOutput]:
 		return a.handleFinalResult(v)
@@ -319,13 +361,23 @@ func (a *Agent[TDeps, TOutput]) handleAction(
 		return a.executeTool(ctx, deps, v, toolUseID)
 
 	default:
-		return nil, false, fmt.Errorf("unexpected action type: %T", v)
+		return nil, fmt.Errorf("unexpected action type: %T", v)
 	}
 }
 
-func (a *Agent[TDeps, TOutput]) handleFinalResult(wrapper ResultWrapper[TOutput]) (any, bool, error) {
+func (a *Agent[TDeps, TOutput]) handleFinalResult(wrapper ResultWrapper[TOutput]) (*actionOutcome[TOutput], error) {
 	a.logger.Debug("handleAction", "message", "final result received")
-	return wrapper.Result, true, nil
+	result := wrapper.Result
+	content := formatResultContent(result)
+	entry := &toolResultEntry{
+		toolUseID: a.Conversation.GetLastToolUseID(),
+		content:   content,
+		isError:   false,
+	}
+	return &actionOutcome[TOutput]{
+		finalResult: &result,
+		toolResult:  entry,
+	}, nil
 }
 
 func (a *Agent[TDeps, TOutput]) executeTool(
@@ -333,24 +385,114 @@ func (a *Agent[TDeps, TOutput]) executeTool(
 	deps *TDeps,
 	tool Tool[TDeps],
 	toolUseID string,
-) (any, bool, error) {
+) (*actionOutcome[TOutput], error) {
 	a.logger.Debug("handleAction", "executing tool", tool)
 
 	result, err := tool.Run(ctx, deps)
 	if err != nil {
-		return nil, false, fmt.Errorf("tool execution error: %w", err)
+		entry := &toolResultEntry{
+			toolUseID: toolUseID,
+			content:   err.Error(),
+			isError:   true,
+		}
+		return &actionOutcome[TOutput]{toolResult: entry}, fmt.Errorf("tool execution error: %w", err)
 	}
 
 	a.logger.Debug("handleAction", "tool result", result)
-	a.addToolResult(toolUseID, result)
 
-	return result, false, nil
+	return &actionOutcome[TOutput]{
+		toolResult: &toolResultEntry{
+			toolUseID: toolUseID,
+			content:   result,
+			isError:   false,
+		},
+	}, nil
 }
 
-func (a *Agent[TDeps, TOutput]) addToolResult(toolUseID string, result string) {
-	if toolUseID != "" {
-		a.Conversation.AddToolResultMessage(toolUseID, result, false)
-	} else {
-		a.Conversation.AddToolResult(result, false)
+func (a *Agent[TDeps, TOutput]) addToolResults(results []toolResultEntry) {
+	if len(results) == 0 {
+		return
 	}
+
+	a.normalizeToolResultIDs(results)
+
+	a.conversationMu.Lock()
+	defer a.conversationMu.Unlock()
+
+	blocks := make([]instructor_core.ToolResultBlock, 0, len(results))
+	for _, res := range results {
+		if res.toolUseID == "" {
+			a.Conversation.AddToolResult(res.content, res.isError)
+			continue
+		}
+
+		blocks = append(blocks, instructor_core.ToolResultBlock{
+			ToolUseID: res.toolUseID,
+			Content:   res.content,
+			IsError:   res.isError,
+		})
+	}
+
+	if len(blocks) > 0 {
+		a.Conversation.AddToolResultMessages(blocks...)
+	}
+}
+
+func (a *Agent[TDeps, TOutput]) normalizeToolResultIDs(results []toolResultEntry) {
+	if len(results) == 0 {
+		return
+	}
+
+	ids := a.Conversation.GetAllToolUseIDs()
+	if len(ids) == 0 {
+		return
+	}
+
+	used := make(map[string]bool, len(results))
+	for _, res := range results {
+		if res.toolUseID != "" {
+			used[res.toolUseID] = true
+		}
+	}
+
+	unused := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !used[id] {
+			unused = append(unused, id)
+		}
+	}
+
+	assignIdx := 0
+	lastID := ""
+	if len(ids) > 0 {
+		lastID = ids[len(ids)-1]
+	}
+
+	for i := range results {
+		if results[i].toolUseID != "" {
+			continue
+		}
+		if assignIdx >= len(unused) {
+			if lastID != "" {
+				results[i].toolUseID = lastID
+			} else {
+				a.logger.Warn("normalizeToolResultIDs", "message", "no tool_use id available for result; conversation may be inconsistent")
+			}
+			continue
+		}
+		results[i].toolUseID = unused[assignIdx]
+		assignIdx++
+	}
+}
+
+func formatResultContent[T any](value T) string {
+	if str, ok := any(value).(string); ok {
+		return str
+	}
+
+	if bytes, err := json.Marshal(value); err == nil {
+		return string(bytes)
+	}
+
+	return fmt.Sprintf("%v", value)
 }

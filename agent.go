@@ -2,19 +2,21 @@ package agonts
 
 import (
 	"log/slog"
+	"sync"
 
 	instructor_core "github.com/567-labs/instructor-go/pkg/instructor/core"
 )
 
-type Agent[TDeps, TOuput any] struct {
+type Agent[TDeps, TOutput any] struct {
 	logger *slog.Logger
 	Deps   TDeps
 
 	Model string
 
 	// State
-	Conversation *instructor_core.Conversation
-	Provider     LLMProvider
+	Conversation   *instructor_core.Conversation
+	Provider       LLMProvider
+	conversationMu sync.Mutex
 
 	// Options
 	Name                  string
