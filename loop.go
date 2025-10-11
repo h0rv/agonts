@@ -3,6 +3,7 @@ package agonts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -76,7 +77,7 @@ func (a *Agent[TDeps, TOutput]) setupProvider() (string, error) {
 
 func (a *Agent[TDeps, TOutput]) runIterationLoop(ctx context.Context, deps *TDeps, model string) (*TOutput, error) {
 	for iteration := 0; iteration < a.MaxIterations; iteration++ {
-		result, err := a.handleIteration(ctx, deps, model, iteration)
+		result, err := a.runIterationWithRetries(ctx, deps, model, iteration)
 		if err != nil {
 			return nil, fmt.Errorf("iteration error: %w", err)
 		}
@@ -87,6 +88,55 @@ func (a *Agent[TDeps, TOutput]) runIterationLoop(ctx context.Context, deps *TDep
 	}
 
 	return nil, fmt.Errorf("max iterations (%d) reached without result", a.MaxIterations)
+}
+
+func (a *Agent[TDeps, TOutput]) runIterationWithRetries(
+	ctx context.Context,
+	deps *TDeps,
+	model string,
+	iteration int,
+) (*TOutput, error) {
+	attempts := a.Retries + 1
+	if attempts <= 0 {
+		attempts = 1
+	}
+
+	var lastErr error
+
+	for attempt := 1; attempt <= attempts; attempt++ {
+		result, err := a.handleIteration(ctx, deps, model, iteration)
+		if err == nil {
+			return result, nil
+		}
+
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+
+		lastErr = err
+		a.logger.Warn(
+			"iteration attempt failed",
+			"iteration", iteration,
+			"attempt", attempt,
+			"error", err,
+		)
+
+		if attempt == attempts {
+			break
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("iteration %d failed without specific error", iteration)
+	}
+
+	return nil, fmt.Errorf("iteration %d failed after %d attempt(s): %w", iteration, attempts, lastErr)
 }
 
 func (a *Agent[TDeps, TOutput]) handleIteration(

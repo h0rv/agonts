@@ -21,6 +21,7 @@ type Agent[TDeps, TOutput any] struct {
 	// Options
 	Name                  string
 	SystemPrompt          func(TDeps) string
+	Retries               int
 	Tools                 []Tool[TDeps]
 	MaxIterations         int
 	UnionDiscriminator    string
@@ -36,14 +37,15 @@ func New[TDeps, TOutput any](
 
 	const (
 		defaultName                  = "Agent"
+		defaultRetries               = 1
 		defaultUnionDiscriminator    = "type"
 		defaultParallelToolExecution = true
+		defaultMaxIterations         = 10
 	)
 	var (
-		defaultLogger        *slog.Logger       = slog.Default()
-		defaultTools         []Tool[TDeps]      = nil
-		defaultSystemPrompt  func(TDeps) string = nil
-		defaultMaxIterations                    = 10
+		defaultLogger       *slog.Logger       = slog.Default()
+		defaultTools        []Tool[TDeps]      = nil
+		defaultSystemPrompt func(TDeps) string = nil
 	)
 
 	agent := &Agent[TDeps, TOutput]{
@@ -51,6 +53,7 @@ func New[TDeps, TOutput any](
 		Model:                 model,
 		Name:                  defaultName,
 		SystemPrompt:          defaultSystemPrompt,
+		Retries:               defaultRetries,
 		Tools:                 defaultTools,
 		MaxIterations:         defaultMaxIterations,
 		Conversation:          instructor_core.NewConversation(),
@@ -94,6 +97,14 @@ func WithSystemPromptFunc[TDeps, TOutput any](fn func(TDeps) string) Option[TDep
 func WithTools[TDeps any, TOutput any](tools ...Tool[TDeps]) Option[TDeps, TOutput] {
 	return func(a *Agent[TDeps, TOutput]) {
 		a.Tools = append(a.Tools, tools...)
+	}
+}
+
+func WithRetries[TDeps, TOutput any](retries int) Option[TDeps, TOutput] {
+	return func(a *Agent[TDeps, TOutput]) {
+		if retries >= 0 {
+			a.Retries = retries
+		}
 	}
 }
 
