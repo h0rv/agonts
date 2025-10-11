@@ -22,9 +22,10 @@ func main() {
 			&tools.PatchFileTool[Deps]{},
 			&tools.ListDirectoryTool[Deps]{},
 		),
+		agonts.WithoutMaxIterations[Deps, string](),
 	)
 
-	deps := &Deps{}
+	deps := Deps{}
 
 	for {
 
@@ -35,11 +36,10 @@ func main() {
 		}
 		fmt.Println()
 
-		res, err := agent.Run(
-			context.Background(),
-			deps,
-			prompt,
-		)
+		res, err := agent.Run(context.Background(), agonts.RunRequest[Deps]{
+			Prompt: prompt,
+			Deps:   deps,
+		})
 		if err != nil {
 			panic(err)
 		}

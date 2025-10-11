@@ -23,12 +23,17 @@ type Agent[TDeps, TOutput any] struct {
 	SystemPrompt          func(TDeps) string
 	Retries               int
 	Tools                 []Tool[TDeps]
-	MaxIterations         int
+	MaxIterations         int // -1 disables max iterations
 	UnionDiscriminator    string
 	ParallelToolExecution bool
 }
 
 type Option[TDeps, TOutput any] func(*Agent[TDeps, TOutput])
+
+type RunRequest[TDeps any] struct {
+	Prompt string
+	Deps   TDeps
+}
 
 func New[TDeps, TOutput any](
 	model string,
@@ -40,7 +45,7 @@ func New[TDeps, TOutput any](
 		defaultRetries               = 1
 		defaultUnionDiscriminator    = "type"
 		defaultParallelToolExecution = true
-		defaultMaxIterations         = 10
+		defaultMaxIterations         = 50
 	)
 	var (
 		defaultLogger       *slog.Logger       = slog.Default()
@@ -111,6 +116,12 @@ func WithRetries[TDeps, TOutput any](retries int) Option[TDeps, TOutput] {
 func WithMaxIterations[TDeps, TOutput any](maxIterations int) Option[TDeps, TOutput] {
 	return func(a *Agent[TDeps, TOutput]) {
 		a.MaxIterations = maxIterations
+	}
+}
+
+func WithoutMaxIterations[TDeps, TOutput any]() Option[TDeps, TOutput] {
+	return func(a *Agent[TDeps, TOutput]) {
+		a.MaxIterations = -1
 	}
 }
 

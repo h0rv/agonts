@@ -33,8 +33,10 @@ type actionProcessingResult[TOutput any] struct {
 	err     error
 }
 
-func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, deps *TDeps, prompt string) (*TOutput, error) {
-	if err := a.initialize(deps); err != nil {
+func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, req RunRequest[TDeps]) (*TOutput, error) {
+	deps := req.Deps
+
+	if err := a.initialize(&deps); err != nil {
 		return nil, err
 	}
 
@@ -43,9 +45,9 @@ func (a *Agent[TDeps, TOutput]) Run(ctx context.Context, deps *TDeps, prompt str
 		return nil, err
 	}
 
-	a.Conversation.AddUserMessage(prompt)
+	a.Conversation.AddUserMessage(req.Prompt)
 
-	return a.runIterationLoop(ctx, deps, model)
+	return a.runIterationLoop(ctx, &deps, model)
 }
 
 func (a *Agent[TDeps, TOutput]) initialize(deps *TDeps) error {
@@ -54,7 +56,11 @@ func (a *Agent[TDeps, TOutput]) initialize(deps *TDeps) error {
 	}
 
 	if a.SystemPrompt != nil && a.Conversation.Length() == 0 {
-		a.Conversation.AddSystemMessage(a.SystemPrompt(*deps))
+		var depValue TDeps
+		if deps != nil {
+			depValue = *deps
+		}
+		a.Conversation.AddSystemMessage(a.SystemPrompt(depValue))
 	}
 
 	return nil
